@@ -516,7 +516,7 @@ try {
   assertOne(before);
 
   before = calls().length;
-  const wrong = await app.inject({ method: "POST", url: "/v1/t/northline/auth/login", payload: { email: "buyer1@northline.example.com", password: "wrong-password-xx" } });
+  const wrong = await app.inject({ method: "POST", url: "/v1/t/northline/auth/login", payload: { email: "buyer1@northline.example.com", password: "bad-password-xx" } });
   if (wrong.statusCode !== 401) throw new Error("wrong password status " + wrong.statusCode);
   assertOne(before);
 
@@ -541,7 +541,7 @@ try {
   assertOne(before);
 
   for (let i = 0; i < 10; i += 1) {
-    const fail = await app.inject({ method: "POST", url: "/v1/t/northline/auth/login", payload: { email: "buyer2@northline.example.com", password: "wrong-password-xx" } });
+    const fail = await app.inject({ method: "POST", url: "/v1/t/northline/auth/login", payload: { email: "buyer2@northline.example.com", password: "bad-password-xx" } });
     if (fail.statusCode !== 401) throw new Error("setup throttle " + fail.statusCode);
   }
   before = calls().length;
