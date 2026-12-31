@@ -12,6 +12,7 @@
     "forceConsistentCasingInFileNames": true,
     "resolveJsonModule": true,
     "declaration": false,
+    "noEmit": true,
     "sourceMap": true,
     "rootDir": ".",
     "outDir": "dist",
