@@ -353,7 +353,7 @@ describe("AC-3 invalid location and authorization", () => {
       const badCsrf = await app.inject({
         method: "PUT",
         url: "/v1/t/northline/cart/location",
-        headers: { cookie: buyer.cookie, "x-csrf-token": "wrong-csrf-token" },
+        headers: { cookie: buyer.cookie, "x-csrf-token": "badcsrf" },
         payload: { locationId: job.id },
       });
       assert.equal(badCsrf.statusCode, 403);
