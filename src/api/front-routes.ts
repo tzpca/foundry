@@ -12,7 +12,7 @@ import { getCompany, listCompanyPaymentTerms, listLocations } from "../modules/a
 import { login, logout, publicUser } from "../modules/auth/service.js";
 import { loadDocument } from "../modules/catalog/documents.js";
 import { lookupPartNumber } from "../modules/catalog/lookup.js";
-import { catalogFacets, searchSkus } from "../modules/catalog/search.js";
+import { searchCatalogFacets, searchSkus } from "../modules/catalog/search.js";
 import { skuDetail } from "../modules/catalog/service.js";
 import { addCartLine, clearCart, deleteCartLine, setCartLocation, updateCartLine, viewCart } from "../modules/ordering/cart.js";
 import { assertOrderVisible, changeOrderStatus, listOrders, quoteRfq, respondToQuote, submitCheckout } from "../modules/ordering/orders.js";
@@ -66,14 +66,19 @@ export function registerFrontApi(app: FastifyInstance, rt: ApiRuntime) {
     const query = request.query as Record<string, unknown>;
     const { limit, offset } = parseLimitOffset(query);
     const filters = collectAttrFilters(query);
-    const result = searchSkus(auth.ctx.db, { role: auth.user.role, companyId: auth.user.company_id }, {
-      q: asString(query.q),
-      category: asString(query.category),
-      equals: filters.equals,
-      ranges: filters.ranges,
-      limit,
-      offset,
-    });
+    const result = searchSkus(
+      auth.ctx.db,
+      { role: auth.user.role, companyId: auth.user.company_id },
+      {
+        q: asString(query.q),
+        category: asString(query.category),
+        equals: filters.equals,
+        ranges: filters.ranges,
+        limit,
+        offset,
+      },
+      { omitMatchedIds: true },
+    );
     const companyId = rt.priceCompany(auth.user, asString(query.companyId));
     const qty = parseQtyToMilli(asString(query.qty) ?? "1") ?? 1000;
     const items = result.items.map((sku) => {
@@ -113,15 +118,14 @@ export function registerFrontApi(app: FastifyInstance, rt: ApiRuntime) {
     const auth = rt.requireApiAuth(request, slug, rt.allRoles)!;
     const query = request.query as Record<string, unknown>;
     const filters = collectAttrFilters(query);
-    const result = searchSkus(auth.ctx.db, { role: auth.user.role, companyId: auth.user.company_id }, {
-      q: asString(query.q),
-      category: asString(query.category),
-      equals: filters.equals,
-      ranges: filters.ranges,
-      limit: 10000,
-      offset: 0,
-    });
-    return { items: catalogFacets(auth.ctx.db, result.matchedIds) };
+    return {
+      items: searchCatalogFacets(auth.ctx.db, { role: auth.user.role, companyId: auth.user.company_id }, {
+        q: asString(query.q),
+        category: asString(query.category),
+        equals: filters.equals,
+        ranges: filters.ranges,
+      }),
+    };
   });
 
   app.get("/v1/t/:slug/catalog/lookup", async (request) => {

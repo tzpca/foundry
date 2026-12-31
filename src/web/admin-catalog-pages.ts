@@ -27,7 +27,12 @@ export function registerAdminCatalogPages(app: FastifyInstance, rt: PageRuntime)
     const { slug } = request.params as { slug: string };
     const auth = rt.requirePage(request, reply, slug, ["distributor_admin", "distributor_staff"]);
     if (!auth) return;
-    const result = searchSkus(auth.ctx.db, viewerOf(auth.user), { equals: {}, ranges: {}, limit: 50, offset: 0 });
+    const result = searchSkus(
+      auth.ctx.db,
+      viewerOf(auth.user),
+      { equals: {}, ranges: {}, limit: 50, offset: 0 },
+      { omitMatchedIds: true },
+    );
     const form = auth.user.role === "distributor_admin"
       ? `<form method="post" action="/t/${escapeHtml(slug)}/admin/catalog" class="stack">
           <input type="hidden" name="_csrf" value="${escapeHtml(auth.csrf)}">
