@@ -1,0 +1,66 @@
+# AGENTS.md — Project Foundry
+
+Project rules for `tzpca/foundry`. Org-wide rules live in `tzpca/agent-config`
+(`AGENTS.md`, `roster.yaml`, `workflows/build-workflow.md`). If this file
+conflicts with a direct instruction from the Owner, the Owner's instruction
+wins.
+
+## Project
+
+- **Purpose:** Project Foundry is a planned silo-ready multi-tenant vertical B2B
+  e-commerce platform for regional industrial, MRO, and building-materials
+  distributors.
+- **Owner bot:** `project-foundry`
+- **Live site / preview:** https://tzpca.github.io/foundry/ (initial project
+  landing page only)
+- **Design:** `DESIGN.md`
+- **Specs:** `specs/` (active, unmerged work only; merged specs are deleted)
+
+## Setup and commands
+
+The application has not been implemented yet, so there are no application
+install, build, or test commands. Add them here when the application is created.
+
+```bash
+python3 -m http.server 8000  # Local preview of the static landing page
+```
+
+## Layout
+
+| Path | Purpose |
+| --- | --- |
+| `README.md` | Project overview |
+| `index.html` | Static landing page published with GitHub Pages |
+| `DESIGN.md` | Project design guardrails |
+| `specs/` | Active feature specs and the reusable spec template |
+| `tests/` | Permanent tests and the test catalog |
+| `.github/workflows/ci.yml` | GitHub Actions CI |
+
+## Rules for this project
+
+- Follow the v2 build workflow: full features through `@Code Planner`, trivial
+  edits on the fast path.
+- Code and permanent tests are the sole source of truth for what this project
+  does. A feature spec is the source of truth only while its change is in
+  flight. Keep `DESIGN.md` a compact (~1-page) guardrail document; update it
+  in place only when architecture, constraints or hard-to-reverse decisions
+  change.
+- `specs/` holds only active, unmerged work. `@Code Planner` writes each spec
+  once and freezes it at one commit SHA; delete the spec on merge.
+- Track tasks, bugs and blockers in GitHub Issues; use the uniform handoff
+  envelope and closed `state` list in
+  `tzpca/agent-config/standards/handoffs.md`.
+- Commit as `tzpca <370948749+tzpca@users.noreply.github.com>`.
+- No personal information or secrets in code, docs, data files or commits.
+- Keep each distributor tenant's data isolated from every other tenant's data.
+- This repository and its GitHub Pages site are public. Use only synthetic data
+  in tests and demos.
+
+## Release
+
+- Merge requires CI pass, `@Code Planner` review and independent QA PASS from
+  `@Test`.
+- GitHub Pages publishes the static site from the root of `main`. Production
+  deployments of the e-commerce platform, and risky releases (breaking changes,
+  data or payment handling, security-sensitive changes), require the Owner's
+  approval through the Project Manager.
