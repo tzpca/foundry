@@ -31,6 +31,7 @@ Actions CI for this repository.
 | `tests/e2e/ac19-admin.spec.ts` | e2e | AC-19: A distributor admin creates a company, location, and buyer, edits a SKU with UOMs and attributes, confirms the attribute value persists on SKU detail, adds a contract price, uploads a document, and sees submitted orders and RFQs. Staff can view admin resources but cannot edit them. Buyers cannot open admin pages. | `@Test` |
 | `tests/e2e/ac20-isolation.spec.ts` | e2e | AC-20: After signing in to northline, requests for harbor pages, API resources, documents, and record IDs, including the shared SKU, never return harbor data. The northline session is not accepted under harbor. Shared SKU prices differ by tenant. | `@Test` |
 | `tests/e2e/ac21-a11y-security.spec.ts` | e2e | AC-21: Pages send the required security headers, load no third-party resources, expose labelled keyboard-reachable controls, and show no horizontal page overflow at 390×844 on catalog, SKU detail, quick order, cart, checkout, and admin pages. | `@Test` |
+| `tests/e2e/location-cart-pricing.spec.ts` | e2e | AC-5: A northline buyer adds 1 EA of SHARED-100, selects Alpha Job Site on the cart, and sees USD 8.25 contract prices. Checkout preselects that location. Reviewing Alpha Branch shows USD 9.05. Reviewing Alpha Job Site shows USD 8.25 as unit price, line total, and subtotal before the order is placed. The order page and API order then match USD 8.25 for Alpha Job Site. The cart Ship to form stays labelled and fits 390×844. | `@Test` |
 
 ## Manual-only or intentionally not automated
 
