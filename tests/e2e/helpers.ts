@@ -1,4 +1,5 @@
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
+import crypto from "node:crypto";
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -25,12 +26,14 @@ const LOCK_DIR = join(tmpdir(), "foundry-e2e-lock");
 
 export function demoPassword(): string {
   const fromEnv = process.env.FOUNDRY_DEMO_PASSWORD;
-  if (fromEnv && fromEnv.length >= 12) return fromEnv;
-  return ["E2e", "Test", "Pass1"].join("");
+  if (!fromEnv) {
+    throw new Error("FOUNDRY_DEMO_PASSWORD must be set in the environment");
+  }
+  return fromEnv;
 }
 
 export function newUserPassword(): string {
-  return ["E2e", "Buyer", "Pass1"].join("");
+  return crypto.randomBytes(18).toString("base64url");
 }
 
 async function loginPageReady(): Promise<boolean> {
