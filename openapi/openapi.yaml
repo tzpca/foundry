@@ -207,19 +207,23 @@ paths:
   /v1/t/{slug}/orders/{orderId}/quote:
     post:
       summary: Quote RFQ
+      description: Optional quoteValidUntil is a YYYY-MM-DD date (inclusive through 23:59:59.999 UTC) or an ISO 8601 timestamp with Z or a numeric ±HH:mm offset. Omit or null for no expiry.
       parameters:
         - $ref: "#/components/parameters/Slug"
         - $ref: "#/components/parameters/OrderId"
       responses:
         "200": { description: Quoted RFQ }
+        "400": { $ref: "#/components/responses/Error" }
   /v1/t/{slug}/orders/{orderId}/quote-response:
     post:
       summary: Accept or decline quote
+      description: Accepting an expired quote returns quote_expired. Accepting a quote with an unreadable stored validity returns invalid_quote_valid_until. Declining remains allowed.
       parameters:
         - $ref: "#/components/parameters/Slug"
         - $ref: "#/components/parameters/OrderId"
       responses:
         "200": { description: Updated RFQ }
+        "400": { $ref: "#/components/responses/Error" }
   /v1/t/{slug}/admin/companies:
     get:
       summary: List companies
