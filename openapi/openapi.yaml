@@ -117,6 +117,25 @@ paths:
         - $ref: "#/components/parameters/Slug"
       responses:
         "200": { description: Empty cart }
+  /v1/t/{slug}/cart/location:
+    put:
+      summary: Set cart ship-to location
+      parameters:
+        - $ref: "#/components/parameters/Slug"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [locationId]
+              properties:
+                locationId: { type: string }
+      responses:
+        "200": { description: Cart priced for the saved location }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
   /v1/t/{slug}/cart/lines:
     post:
       summary: Add cart line

@@ -9,7 +9,7 @@ import { login, logout } from "../modules/auth/service.js";
 import { loadDocument } from "../modules/catalog/documents.js";
 import { catalogFacets, searchSkus } from "../modules/catalog/search.js";
 import { skuDetail } from "../modules/catalog/service.js";
-import { addCartLine, updateCartLine, viewCart } from "../modules/ordering/cart.js";
+import { addCartLine, isValidCartLocation, setCartLocation, updateCartLine, viewCart } from "../modules/ordering/cart.js";
 import { submitCheckout } from "../modules/ordering/orders.js";
 import { addValidQuickRows, assertQuickLimits, parseQuickCsv, parseQuickText, previewQuickOrder } from "../modules/ordering/quick-order.js";
 import { formatMilli, parseQtyToMilli } from "../qty.js";
@@ -324,6 +324,9 @@ export function registerShopPages(app: FastifyInstance, rt: PageRuntime) {
     const auth = rt.requirePage(request, reply, slug, ["buyer"]);
     if (!auth) return;
     const cart = viewCart(auth.ctx.db, rt.clock, auth.ctx.tenant.currency, auth.user, rt.clock.today());
+    const locations = listLocations(auth.ctx.db, auth.user.company_id!, true);
+    const savedLocationId = cart.locationId;
+    const locationOptions = `${savedLocationId ? "" : `<option value="">Select a ship-to location</option>`}${locations.map((loc) => `<option value="${escapeHtml(loc.id)}" ${String(loc.id) === savedLocationId ? "selected" : ""}>${escapeHtml(loc.name)}</option>`).join("")}`;
     const rows = cart.lines.map((line) => `<tr>
       <td>${escapeHtml(line.sku)}</td>
       <td>${escapeHtml(line.name)}${line.discontinued ? " (discontinued)" : ""}</td>
@@ -346,10 +349,25 @@ export function registerShopPages(app: FastifyInstance, rt: PageRuntime) {
       user: { displayName: auth.user.display_name, role: auth.user.role },
       csrf: auth.csrf,
       body: `<h1>Cart</h1>
+        <form method="post" action="/t/${escapeHtml(slug)}/cart/location" class="stack">
+          <input type="hidden" name="_csrf" value="${escapeHtml(auth.csrf)}">
+          <label>Ship to <select name="locationId">${locationOptions}</select></label>
+          <button type="submit">Update ship-to</button>
+        </form>
         <div class="table-wrap"><table><thead><tr><th>SKU</th><th>Name</th><th>UOM / qty</th><th>Unit price</th><th>Line total</th><th>Base qty</th></tr></thead><tbody>${rows}</tbody></table></div>
         <p>Subtotal: ${escapeHtml(formatMoney(cart.subtotalMinor, cart.currency))}</p>
         <p><a href="/t/${escapeHtml(slug)}/checkout">Checkout</a></p>`,
     }));
+  });
+
+  app.post("/t/:slug/cart/location", async (request, reply) => {
+    const { slug } = request.params as { slug: string };
+    const auth = rt.requirePage(request, reply, slug, ["buyer"]);
+    if (!auth) return;
+    rt.checkCsrf(request, auth.csrf);
+    const body = (request.body ?? {}) as { locationId?: unknown };
+    setCartLocation(auth.ctx.db, rt.clock, auth.user, asString(body.locationId) ?? body.locationId);
+    return reply.redirect(`/t/${slug}/cart`);
   });
 
   app.post("/t/:slug/cart/lines/:lineId", async (request, reply) => {
@@ -368,8 +386,12 @@ export function registerShopPages(app: FastifyInstance, rt: PageRuntime) {
     const { slug } = request.params as { slug: string };
     const auth = rt.requirePage(request, reply, slug, ["buyer"]);
     if (!auth) return;
-    const cart = viewCart(auth.ctx.db, rt.clock, auth.ctx.tenant.currency, auth.user, rt.clock.today());
+    const saved = viewCart(auth.ctx.db, rt.clock, auth.ctx.tenant.currency, auth.user, rt.clock.today());
     const locations = listLocations(auth.ctx.db, auth.user.company_id!, true);
+    const selectedLocationId = saved.locationId && locations.some((loc) => String(loc.id) === saved.locationId)
+      ? saved.locationId
+      : (locations[0] ? String(locations[0].id) : null);
+    const cart = viewCart(auth.ctx.db, rt.clock, auth.ctx.tenant.currency, auth.user, rt.clock.today(), { locationId: selectedLocationId });
     const terms = listCompanyPaymentTerms(auth.ctx.db, auth.user.company_id!);
     return rt.send(reply, layout({
       title: "Checkout",
@@ -386,7 +408,7 @@ export function registerShopPages(app: FastifyInstance, rt: PageRuntime) {
             <label><input type="radio" name="kind" value="rfq"> Request quote (RFQ)</label>
           </fieldset>
           <label>PO number <input name="poNumber" maxlength="50"></label>
-          <label>Ship to <select name="locationId" required>${locations.map((loc) => `<option value="${escapeHtml(loc.id)}">${escapeHtml(loc.name)}</option>`).join("")}</select></label>
+          <label>Ship to <select name="locationId" required>${locations.map((loc) => `<option value="${escapeHtml(loc.id)}" ${String(loc.id) === selectedLocationId ? "selected" : ""}>${escapeHtml(loc.name)}</option>`).join("")}</select></label>
           <label>Payment terms <select name="paymentTermsCode">${terms.map((term) => `<option value="${escapeHtml(term.code)}">${escapeHtml(term.label)}</option>`).join("")}</select></label>
           <label>Requested date <input type="date" name="requestedDate"></label>
           <label>Notes <textarea name="notes" maxlength="1000"></textarea></label>
@@ -402,28 +424,40 @@ export function registerShopPages(app: FastifyInstance, rt: PageRuntime) {
     if (!auth) return;
     rt.checkCsrf(request, auth.csrf);
     const body = (request.body ?? {}) as Record<string, string>;
-    const cart = viewCart(auth.ctx.db, rt.clock, auth.ctx.tenant.currency, auth.user, rt.clock.today());
-    const shipTo = getLocation(auth.ctx.db, body.locationId ?? "");
-    const shipToLabel = shipTo && shipTo.company_id === auth.user.company_id ? String(shipTo.name) : body.locationId;
+    const postedLocationId = asString(body.locationId) ?? "";
+    const locationValid = isValidCartLocation(auth.ctx.db, auth.user, postedLocationId);
+    if (locationValid) setCartLocation(auth.ctx.db, rt.clock, auth.user, postedLocationId);
+    const cart = viewCart(
+      auth.ctx.db,
+      rt.clock,
+      auth.ctx.tenant.currency,
+      auth.user,
+      rt.clock.today(),
+      locationValid ? undefined : { locationId: null },
+    );
+    const shipTo = locationValid ? getLocation(auth.ctx.db, postedLocationId) : null;
+    const shipToLabel = shipTo ? String(shipTo.name) : postedLocationId;
+    const reviewError = locationValid ? null : "Ship to must be an active location of your company.";
     return rt.send(reply, layout({
       title: "Review",
       slug,
       tenantName: auth.ctx.tenant.name,
       user: { displayName: auth.user.display_name, role: auth.user.role },
       csrf: auth.csrf,
+      error: reviewError,
       body: `<h1>Review</h1>
         <p>Kind: ${escapeHtml(body.kind)}</p>
         <p>PO number: ${escapeHtml(body.poNumber)}</p>
         <p>Ship to: ${escapeHtml(shipToLabel)}</p>
         <p>Payment terms: ${escapeHtml(body.paymentTermsCode)}</p>
-        <div class="table-wrap"><table><thead><tr><th>SKU</th><th>Qty</th><th>Price</th></tr></thead>
-        <tbody>${cart.lines.map((line) => `<tr><td>${escapeHtml(line.sku)}</td><td>${escapeHtml(formatMilli(line.qtyMilli))} ${escapeHtml(line.uomCode)}</td><td>${escapeHtml(priceSourceLabel(line.priceSource))}</td></tr>`).join("")}</tbody></table></div>
+        <div class="table-wrap"><table><thead><tr><th>SKU</th><th>Qty</th><th>Unit price</th><th>Line total</th></tr></thead>
+        <tbody>${cart.lines.map((line) => `<tr><td>${escapeHtml(line.sku)}</td><td>${escapeHtml(formatMilli(line.qtyMilli))} ${escapeHtml(line.uomCode)}</td><td>${line.unitPriceMinor !== null ? escapeHtml(`${formatMoney(line.unitPriceMinor, cart.currency)} · ${priceSourceLabel(line.priceSource)}`) : "Price on request"}</td><td>${line.lineTotalMinor !== null ? escapeHtml(formatMoney(line.lineTotalMinor, cart.currency)) : ""}</td></tr>`).join("")}</tbody></table></div>
         <p>Subtotal: ${escapeHtml(formatMoney(cart.subtotalMinor, cart.currency))}</p>
         <form method="post" action="/t/${escapeHtml(slug)}/checkout/submit" class="stack">
           <input type="hidden" name="_csrf" value="${escapeHtml(auth.csrf)}">
           <input type="hidden" name="kind" value="${escapeHtml(body.kind)}">
           <input type="hidden" name="poNumber" value="${escapeHtml(body.poNumber)}">
-          <input type="hidden" name="locationId" value="${escapeHtml(body.locationId)}">
+          <input type="hidden" name="locationId" value="${escapeHtml(postedLocationId)}">
           <input type="hidden" name="paymentTermsCode" value="${escapeHtml(body.paymentTermsCode)}">
           <input type="hidden" name="requestedDate" value="${escapeHtml(body.requestedDate)}">
           <input type="hidden" name="notes" value="${escapeHtml(body.notes)}">

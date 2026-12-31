@@ -14,7 +14,7 @@ import { loadDocument } from "../modules/catalog/documents.js";
 import { lookupPartNumber } from "../modules/catalog/lookup.js";
 import { catalogFacets, searchSkus } from "../modules/catalog/search.js";
 import { skuDetail } from "../modules/catalog/service.js";
-import { addCartLine, clearCart, deleteCartLine, updateCartLine, viewCart } from "../modules/ordering/cart.js";
+import { addCartLine, clearCart, deleteCartLine, setCartLocation, updateCartLine, viewCart } from "../modules/ordering/cart.js";
 import { assertOrderVisible, changeOrderStatus, listOrders, quoteRfq, respondToQuote, submitCheckout } from "../modules/ordering/orders.js";
 import { addValidQuickRows, assertQuickLimits, parseQuickCsv, parseQuickText, previewQuickOrder, type QuickRow } from "../modules/ordering/quick-order.js";
 import { resolvePrice } from "../modules/pricing/service.js";
@@ -186,6 +186,15 @@ export function registerFrontApi(app: FastifyInstance, rt: ApiRuntime) {
   app.get("/v1/t/:slug/cart", async (request) => {
     const { slug } = request.params as { slug: string };
     const auth = rt.requireApiAuth(request, slug, rt.buyerOnly)!;
+    return viewCart(auth.ctx.db, rt.clock, auth.ctx.tenant.currency, auth.user, rt.clock.today());
+  });
+
+  app.put("/v1/t/:slug/cart/location", async (request) => {
+    const { slug } = request.params as { slug: string };
+    const auth = rt.requireApiAuth(request, slug, rt.buyerOnly)!;
+    rt.requireCsrf(request, auth.csrf);
+    const body = (request.body ?? {}) as { locationId?: unknown };
+    setCartLocation(auth.ctx.db, rt.clock, auth.user, body.locationId);
     return viewCart(auth.ctx.db, rt.clock, auth.ctx.tenant.currency, auth.user, rt.clock.today());
   });
 
