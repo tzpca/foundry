@@ -4,9 +4,44 @@ import { AppError } from "../../errors.js";
 import { newId, newToken } from "../../ids.js";
 import { requirePositiveInteger } from "../../integers.js";
 import { lineTotalMinor } from "../../qty.js";
+import { getLocation } from "../accounts/service.js";
 import { getSku } from "../catalog/service.js";
 import { listSkuUoms, validateOrderUom } from "../catalog/uom.js";
 import { resolvePrice } from "../pricing/service.js";
+
+const INVALID_LOCATION_MESSAGE = "Ship to must be an active location of your company.";
+
+export function isValidCartLocation(
+  db: SqliteDb,
+  user: { company_id: string | null },
+  locationId: unknown,
+): locationId is string {
+  if (typeof locationId !== "string" || locationId.length === 0 || !user.company_id) return false;
+  const location = getLocation(db, locationId);
+  return Boolean(location && location.company_id === user.company_id && location.status === "active");
+}
+
+export function setCartLocation(
+  db: SqliteDb,
+  clock: Clock,
+  user: { id: string; company_id: string | null },
+  locationId: unknown,
+) {
+  if (!isValidCartLocation(db, user, locationId)) {
+    throw new AppError(400, "invalid_location", INVALID_LOCATION_MESSAGE);
+  }
+  const cart = getOrCreateCart(db, clock, user.id);
+  db.run("UPDATE carts SET location_id = ?, updated_at = ? WHERE id = ?", [locationId, isoNow(clock), cart.id]);
+  return cart.id;
+}
+
+function storedCartLocationId(
+  db: SqliteDb,
+  user: { company_id: string | null },
+  stored: string | null,
+): string | null {
+  return stored && isValidCartLocation(db, user, stored) ? stored : null;
+}
 
 export function getOrCreateCart(db: SqliteDb, clock: Clock, userId: string) {
   let cart = db.get<{ id: string; user_id: string; location_id: string | null; submission_token: string | null }>(
@@ -104,8 +139,10 @@ export function viewCart(
   currency: string,
   user: { id: string; company_id: string | null },
   date: string,
+  options?: { locationId: string | null },
 ) {
   const cart = getOrCreateCart(db, clock, user.id);
+  const locationId = options ? options.locationId : storedCartLocationId(db, user, cart.location_id);
   const lines = db.all<{
     id: string;
     sku_id: string;
@@ -119,7 +156,7 @@ export function viewCart(
     const resolution = user.company_id
       ? resolvePrice(db, currency, {
           companyId: user.company_id,
-          locationId: cart.location_id,
+          locationId,
           skuId: line.sku_id,
           uomCode: line.uom_code,
           qtyMilli: line.qty_milli,
@@ -148,7 +185,7 @@ export function viewCart(
   const subtotal = rendered.reduce((sum, line) => sum + (line.lineTotalMinor ?? 0), 0);
   return {
     id: cart.id,
-    locationId: cart.location_id,
+    locationId,
     submissionToken: cart.submission_token,
     lines: rendered,
     subtotalMinor: subtotal,
