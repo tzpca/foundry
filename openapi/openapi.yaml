@@ -1,0 +1,499 @@
+openapi: 3.1.0
+info:
+  title: Foundry B2B API
+  version: 1.0.0
+  description: Tenant-scoped JSON API for Project Foundry Milestone 1.
+servers:
+  - url: /
+paths:
+  /v1/openapi.json:
+    get:
+      summary: OpenAPI document
+      responses:
+        "200":
+          description: OpenAPI 3.1 JSON
+  /v1/t/{slug}/auth/login:
+    post:
+      summary: Sign in
+      parameters:
+        - $ref: "#/components/parameters/Slug"
+      responses:
+        "200": { description: Session created }
+        "401": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Error" }
+  /v1/t/{slug}/auth/logout:
+    post:
+      summary: Sign out
+      parameters:
+        - $ref: "#/components/parameters/Slug"
+      responses:
+        "200": { description: Session ended }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+  /v1/t/{slug}/auth/me:
+    get:
+      summary: Current session
+      parameters:
+        - $ref: "#/components/parameters/Slug"
+      responses:
+        "200": { description: Current user }
+        "401": { $ref: "#/components/responses/Error" }
+  /v1/t/{slug}/catalog/skus:
+    get:
+      summary: Search catalog
+      parameters:
+        - $ref: "#/components/parameters/Slug"
+      responses:
+        "200": { description: Paged SKUs }
+        "401": { $ref: "#/components/responses/Error" }
+  /v1/t/{slug}/catalog/skus/{skuId}:
+    get:
+      summary: SKU detail
+      parameters:
+        - $ref: "#/components/parameters/Slug"
+        - $ref: "#/components/parameters/SkuId"
+      responses:
+        "200": { description: SKU detail }
+        "404": { $ref: "#/components/responses/Error" }
+  /v1/t/{slug}/catalog/facets:
+    get:
+      summary: Catalog facets
+      parameters:
+        - $ref: "#/components/parameters/Slug"
+      responses:
+        "200": { description: Filter facets }
+  /v1/t/{slug}/catalog/lookup:
+    get:
+      summary: Part-number lookup
+      parameters:
+        - $ref: "#/components/parameters/Slug"
+      responses:
+        "200": { description: Lookup result }
+  /v1/t/{slug}/catalog/documents/{documentId}:
+    get:
+      summary: Download document
+      parameters:
+        - $ref: "#/components/parameters/Slug"
+        - name: documentId
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200": { description: Document bytes }
+        "404": { $ref: "#/components/responses/Error" }
+  /v1/t/{slug}/pricing/resolve:
+    post:
+      summary: Resolve price
+      parameters:
+        - $ref: "#/components/parameters/Slug"
+      responses:
+        "200": { description: Price resolution }
+        "403": { $ref: "#/components/responses/Error" }
+  /v1/t/{slug}/account/locations:
+    get:
+      summary: Buyer locations
+      parameters:
+        - $ref: "#/components/parameters/Slug"
+      responses:
+        "200": { description: Locations }
+        "403": { $ref: "#/components/responses/Error" }
+  /v1/t/{slug}/account/payment-terms:
+    get:
+      summary: Buyer payment terms
+      parameters:
+        - $ref: "#/components/parameters/Slug"
+      responses:
+        "200": { description: Payment terms }
+  /v1/t/{slug}/cart:
+    get:
+      summary: View cart
+      parameters:
+        - $ref: "#/components/parameters/Slug"
+      responses:
+        "200": { description: Cart }
+    delete:
+      summary: Clear cart
+      parameters:
+        - $ref: "#/components/parameters/Slug"
+      responses:
+        "200": { description: Empty cart }
+  /v1/t/{slug}/cart/lines:
+    post:
+      summary: Add cart line
+      parameters:
+        - $ref: "#/components/parameters/Slug"
+      responses:
+        "200": { description: Cart }
+  /v1/t/{slug}/cart/lines/{lineId}:
+    patch:
+      summary: Update cart line
+      parameters:
+        - $ref: "#/components/parameters/Slug"
+        - $ref: "#/components/parameters/LineId"
+      responses:
+        "200": { description: Cart }
+    delete:
+      summary: Delete cart line
+      parameters:
+        - $ref: "#/components/parameters/Slug"
+        - $ref: "#/components/parameters/LineId"
+      responses:
+        "200": { description: Cart }
+  /v1/t/{slug}/cart/quick-order/preview:
+    post:
+      summary: Preview quick order
+      parameters:
+        - $ref: "#/components/parameters/Slug"
+      responses:
+        "200": { description: Row preview }
+  /v1/t/{slug}/cart/quick-order/add:
+    post:
+      summary: Add valid quick-order rows
+      parameters:
+        - $ref: "#/components/parameters/Slug"
+      responses:
+        "200": { description: Cart after add }
+  /v1/t/{slug}/checkout/submit:
+    post:
+      summary: Submit order or RFQ
+      parameters:
+        - $ref: "#/components/parameters/Slug"
+      responses:
+        "200": { description: Created order }
+        "409": { $ref: "#/components/responses/Error" }
+  /v1/t/{slug}/orders:
+    get:
+      summary: List orders and RFQs
+      parameters:
+        - $ref: "#/components/parameters/Slug"
+      responses:
+        "200": { description: Paged orders }
+  /v1/t/{slug}/orders/{orderId}:
+    get:
+      summary: Order detail
+      parameters:
+        - $ref: "#/components/parameters/Slug"
+        - $ref: "#/components/parameters/OrderId"
+      responses:
+        "200": { description: Order }
+        "404": { $ref: "#/components/responses/Error" }
+  /v1/t/{slug}/orders/{orderId}/status:
+    post:
+      summary: Change order status
+      parameters:
+        - $ref: "#/components/parameters/Slug"
+        - $ref: "#/components/parameters/OrderId"
+      responses:
+        "200": { description: Updated order }
+  /v1/t/{slug}/orders/{orderId}/quote:
+    post:
+      summary: Quote RFQ
+      parameters:
+        - $ref: "#/components/parameters/Slug"
+        - $ref: "#/components/parameters/OrderId"
+      responses:
+        "200": { description: Quoted RFQ }
+  /v1/t/{slug}/orders/{orderId}/quote-response:
+    post:
+      summary: Accept or decline quote
+      parameters:
+        - $ref: "#/components/parameters/Slug"
+        - $ref: "#/components/parameters/OrderId"
+      responses:
+        "200": { description: Updated RFQ }
+  /v1/t/{slug}/admin/companies:
+    get:
+      summary: List companies
+      parameters:
+        - $ref: "#/components/parameters/Slug"
+      responses:
+        "200": { description: Companies }
+    post:
+      summary: Create company
+      parameters:
+        - $ref: "#/components/parameters/Slug"
+      responses:
+        "200": { description: Company }
+  /v1/t/{slug}/admin/companies/{id}:
+    patch:
+      summary: Update company
+      parameters:
+        - $ref: "#/components/parameters/Slug"
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "200": { description: Company }
+  /v1/t/{slug}/admin/companies/{id}/locations:
+    get:
+      summary: List locations
+      parameters:
+        - $ref: "#/components/parameters/Slug"
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "200": { description: Locations }
+    post:
+      summary: Create location
+      parameters:
+        - $ref: "#/components/parameters/Slug"
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "200": { description: Location }
+  /v1/t/{slug}/admin/companies/{id}/locations/{locationId}:
+    patch:
+      summary: Update location
+      parameters:
+        - $ref: "#/components/parameters/Slug"
+        - $ref: "#/components/parameters/Id"
+        - name: locationId
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200": { description: Location }
+  /v1/t/{slug}/admin/companies/{id}/payment-terms:
+    get:
+      summary: Company payment terms
+      parameters:
+        - $ref: "#/components/parameters/Slug"
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "200": { description: Terms }
+    post:
+      summary: Set company payment terms
+      parameters:
+        - $ref: "#/components/parameters/Slug"
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "200": { description: Terms }
+  /v1/t/{slug}/admin/users:
+    get:
+      summary: List users
+      parameters:
+        - $ref: "#/components/parameters/Slug"
+      responses:
+        "200": { description: Users }
+    post:
+      summary: Create user
+      parameters:
+        - $ref: "#/components/parameters/Slug"
+      responses:
+        "200": { description: User }
+  /v1/t/{slug}/admin/users/{id}:
+    patch:
+      summary: Update user
+      parameters:
+        - $ref: "#/components/parameters/Slug"
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "200": { description: Updated }
+  /v1/t/{slug}/admin/skus:
+    get:
+      summary: List SKUs
+      parameters:
+        - $ref: "#/components/parameters/Slug"
+      responses:
+        "200": { description: SKUs }
+    post:
+      summary: Create SKU
+      parameters:
+        - $ref: "#/components/parameters/Slug"
+      responses:
+        "200": { description: SKU }
+  /v1/t/{slug}/admin/skus/{id}:
+    patch:
+      summary: Update SKU
+      parameters:
+        - $ref: "#/components/parameters/Slug"
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "200": { description: SKU }
+  /v1/t/{slug}/admin/skus/{id}/uoms:
+    get:
+      summary: List SKU UOMs
+      parameters:
+        - $ref: "#/components/parameters/Slug"
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "200": { description: UOMs }
+    post:
+      summary: Upsert SKU UOM
+      parameters:
+        - $ref: "#/components/parameters/Slug"
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "200": { description: UOMs }
+  /v1/t/{slug}/admin/skus/{id}/attributes:
+    get:
+      summary: SKU attributes
+      parameters:
+        - $ref: "#/components/parameters/Slug"
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "200": { description: Attributes }
+    post:
+      summary: Set SKU attribute
+      parameters:
+        - $ref: "#/components/parameters/Slug"
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "200": { description: Attributes }
+  /v1/t/{slug}/admin/skus/{id}/cross-references:
+    get:
+      summary: SKU cross-references
+      parameters:
+        - $ref: "#/components/parameters/Slug"
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "200": { description: Cross-references }
+    post:
+      summary: Add cross-reference
+      parameters:
+        - $ref: "#/components/parameters/Slug"
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "200": { description: Cross-reference }
+  /v1/t/{slug}/admin/skus/{id}/documents:
+    get:
+      summary: SKU documents
+      parameters:
+        - $ref: "#/components/parameters/Slug"
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "200": { description: Documents }
+    post:
+      summary: Upload document
+      parameters:
+        - $ref: "#/components/parameters/Slug"
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "200": { description: Document }
+  /v1/t/{slug}/admin/attributes:
+    get:
+      summary: List attributes
+      parameters:
+        - $ref: "#/components/parameters/Slug"
+      responses:
+        "200": { description: Attributes }
+    post:
+      summary: Create attribute
+      parameters:
+        - $ref: "#/components/parameters/Slug"
+      responses:
+        "200": { description: Attribute }
+  /v1/t/{slug}/admin/attributes/{id}:
+    patch:
+      summary: Update attribute
+      parameters:
+        - $ref: "#/components/parameters/Slug"
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "200": { description: Attribute }
+  /v1/t/{slug}/admin/categories:
+    get:
+      summary: List categories
+      parameters:
+        - $ref: "#/components/parameters/Slug"
+      responses:
+        "200": { description: Categories }
+    post:
+      summary: Create category
+      parameters:
+        - $ref: "#/components/parameters/Slug"
+      responses:
+        "200": { description: Category }
+  /v1/t/{slug}/admin/categories/{id}:
+    patch:
+      summary: Update category
+      parameters:
+        - $ref: "#/components/parameters/Slug"
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "200": { description: Category }
+  /v1/t/{slug}/admin/price-lists:
+    get:
+      summary: List price lists
+      parameters:
+        - $ref: "#/components/parameters/Slug"
+      responses:
+        "200": { description: Price lists }
+    post:
+      summary: Create price list
+      parameters:
+        - $ref: "#/components/parameters/Slug"
+      responses:
+        "200": { description: Price list }
+        "409": { $ref: "#/components/responses/Error" }
+  /v1/t/{slug}/admin/price-lists/{id}:
+    patch:
+      summary: Update price list
+      parameters:
+        - $ref: "#/components/parameters/Slug"
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "200": { description: Price list }
+  /v1/t/{slug}/admin/price-lists/{id}/items:
+    get:
+      summary: Price list items
+      parameters:
+        - $ref: "#/components/parameters/Slug"
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "200": { description: Items }
+    post:
+      summary: Upsert price list item
+      parameters:
+        - $ref: "#/components/parameters/Slug"
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "200": { description: Items }
+        "409": { $ref: "#/components/responses/Error" }
+  /v1/t/{slug}/admin/audit-events:
+    get:
+      summary: Audit events
+      parameters:
+        - $ref: "#/components/parameters/Slug"
+      responses:
+        "200": { description: Audit events }
+        "403": { $ref: "#/components/responses/Error" }
+components:
+  parameters:
+    Slug:
+      name: slug
+      in: path
+      required: true
+      schema: { type: string }
+    SkuId:
+      name: skuId
+      in: path
+      required: true
+      schema: { type: string }
+    LineId:
+      name: lineId
+      in: path
+      required: true
+      schema: { type: string }
+    OrderId:
+      name: orderId
+      in: path
+      required: true
+      schema: { type: string }
+    Id:
+      name: id
+      in: path
+      required: true
+      schema: { type: string }
+  responses:
+    Error:
+      description: Error envelope
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [error]
+            properties:
+              error:
+                type: object
+                required: [code, message]
+                properties:
+                  code: { type: string }
+                  message: { type: string }
+                  details: {}

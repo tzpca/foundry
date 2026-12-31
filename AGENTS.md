@@ -18,12 +18,25 @@ wins.
 
 ## Setup and commands
 
-The application has not been implemented yet, so there are no application
-install, build, or test commands. Add them here when the application is created.
+Requires Node.js 22.
 
 ```bash
+npm ci
+npm run build
+npm start                 # after migrate + seed
+npm run dev
+npm run migrate
+npm run seed              # requires FOUNDRY_DEMO_PASSWORD
+npm run tenant:create -- --slug <slug> --name "<name>" --currency <ISO>
+npm run user:create -- --tenant <slug> --email <email> --role distributor_admin
+npm test                  # unit tests
+npm run test:e2e          # Playwright specs in tests/e2e when present
 python3 -m http.server 8000  # Local preview of the static landing page
 ```
+
+Demo sign-in uses `@example.com` accounts on `/t/northline/login` and
+`/t/harbor/login`. Passwords come only from `FOUNDRY_DEMO_PASSWORD`.
+`user:create` and `tenant:create` read `FOUNDRY_NEW_USER_PASSWORD`.
 
 ## Layout
 
