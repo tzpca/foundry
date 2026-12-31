@@ -151,6 +151,26 @@ export function assertNoPriceOverlap(
     }
   }
 
+  if (list.kind === "break") {
+    for (const other of others) {
+      if (other.kind !== "break") continue;
+      if (!rangesOverlap(list.effectiveFrom, list.effectiveTo, other.effective_from, other.effective_to)) continue;
+      const otherItems = db.all<{ sku_id: string; uom_code: string; min_qty_milli: number }>(
+        "SELECT sku_id, uom_code, min_qty_milli FROM price_list_items WHERE price_list_id = ?",
+        [other.id],
+      );
+      for (const item of items) {
+        const hit = otherItems.find(
+          (row) => row.sku_id === item.skuId && row.uom_code === item.uomCode && row.min_qty_milli === item.minQtyMilli,
+        );
+        if (hit) {
+          throw new AppError(409, "price_overlap", "Overlapping quantity-break price for the same SKU, UOM, and tier.");
+        }
+      }
+    }
+    return;
+  }
+
   if (list.kind !== "contract") return;
   for (const other of others) {
     if (other.kind !== "contract") continue;

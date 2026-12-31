@@ -449,6 +449,7 @@ paths:
         - $ref: "#/components/parameters/Id"
       responses:
         "200": { description: Price list }
+        "409": { $ref: "#/components/responses/Error" }
   /v1/t/{slug}/admin/price-lists/{id}/items:
     get:
       summary: Price list items
