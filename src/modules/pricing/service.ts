@@ -2,6 +2,7 @@ import { isoNow, type Clock } from "../../clock.js";
 import type { SqliteDb } from "../../db/sqlite.js";
 import { AppError } from "../../errors.js";
 import { newId } from "../../ids.js";
+import { requireNonNegativeInteger, requirePositiveInteger } from "../../integers.js";
 import { writeAudit } from "../audit/service.js";
 
 export type PriceResolution =
@@ -310,20 +311,21 @@ export function upsertPriceListItem(
 ) {
   const list = getPriceList(db, priceListId);
   if (!list) throw new AppError(404, "not_found", "Price list not found.");
-  if (input.minQtyMilli < 1000) throw new AppError(400, "invalid_tier", "Minimum quantity must be at least 1.");
-  if (list.kind === "list" && input.minQtyMilli !== 1000) {
+  const minQtyMilli = requirePositiveInteger(input.minQtyMilli, "invalid_tier", "Minimum quantity must be an integer in thousandths.");
+  const unitPriceMinor = requireNonNegativeInteger(input.unitPriceMinor, "invalid_price", "Price must be a non-negative integer in minor units.");
+  if (minQtyMilli < 1000) throw new AppError(400, "invalid_tier", "Minimum quantity must be at least 1.");
+  if (list.kind === "list" && minQtyMilli !== 1000) {
     throw new AppError(400, "invalid_tier", "List prices use minimum quantity 1.");
   }
-  if (input.unitPriceMinor < 0) throw new AppError(400, "invalid_price", "Price must be zero or greater.");
   const existingItems = listPriceListItems(db, priceListId).map((row) => ({
     skuId: String(row.sku_id),
     uomCode: String(row.uom_code),
     minQtyMilli: Number(row.min_qty_milli),
   }));
   const nextItems = existingItems.filter(
-    (item) => !(item.skuId === input.skuId && item.uomCode === input.uomCode && item.minQtyMilli === input.minQtyMilli),
+    (item) => !(item.skuId === input.skuId && item.uomCode === input.uomCode && item.minQtyMilli === minQtyMilli),
   );
-  nextItems.push({ skuId: input.skuId, uomCode: input.uomCode, minQtyMilli: input.minQtyMilli });
+  nextItems.push({ skuId: input.skuId, uomCode: input.uomCode, minQtyMilli });
   assertNoPriceOverlap(
     db,
     {
@@ -339,14 +341,14 @@ export function upsertPriceListItem(
   );
   const existing = db.get<{ id: string }>(
     "SELECT id FROM price_list_items WHERE price_list_id = ? AND sku_id = ? AND uom_code = ? AND min_qty_milli = ?",
-    [priceListId, input.skuId, input.uomCode, input.minQtyMilli],
+    [priceListId, input.skuId, input.uomCode, minQtyMilli],
   );
   if (existing) {
-    db.run("UPDATE price_list_items SET unit_price_minor = ? WHERE id = ?", [input.unitPriceMinor, existing.id]);
+    db.run("UPDATE price_list_items SET unit_price_minor = ? WHERE id = ?", [unitPriceMinor, existing.id]);
   } else {
     db.run(
       "INSERT INTO price_list_items (id, price_list_id, sku_id, uom_code, min_qty_milli, unit_price_minor) VALUES (?, ?, ?, ?, ?, ?)",
-      [newId(), priceListId, input.skuId, input.uomCode, input.minQtyMilli, input.unitPriceMinor],
+      [newId(), priceListId, input.skuId, input.uomCode, minQtyMilli, unitPriceMinor],
     );
   }
   writeAudit(db, clock, {

@@ -3,6 +3,7 @@ import { normalizePartNumber } from "../../crypto.js";
 import type { SqliteDb } from "../../db/sqlite.js";
 import { AppError } from "../../errors.js";
 import { newId } from "../../ids.js";
+import { requirePositiveInteger, requireSafeInteger } from "../../integers.js";
 import type { Role } from "../../platform/types.js";
 import { writeAudit } from "../audit/service.js";
 import { resolvePrice } from "../pricing/service.js";
@@ -11,10 +12,6 @@ import { listSkuUoms } from "./uom.js";
 
 export function getSku(db: SqliteDb, id: string) {
   return db.get("SELECT * FROM skus WHERE id = ?", [id]);
-}
-
-export function getSkuByCode(db: SqliteDb, sku: string) {
-  return db.get("SELECT * FROM skus WHERE sku = ?", [sku.toUpperCase()]);
 }
 
 export function visibleCrossReferences(
@@ -176,6 +173,9 @@ export function upsertSkuUom(
   actorUserId: string | null,
 ) {
   if (!getSku(db, skuId)) throw new AppError(404, "not_found", "SKU not found.");
+  const factorToBaseMilli = requirePositiveInteger(input.factorToBaseMilli, "invalid_uom", "UOM factor must be a positive integer in thousandths.");
+  const minQtyMilli = requirePositiveInteger(input.minQtyMilli, "invalid_quantity", "Minimum quantity must be a positive integer in thousandths.");
+  const qtyIncrementMilli = requirePositiveInteger(input.qtyIncrementMilli, "invalid_quantity", "Quantity increment must be a positive integer in thousandths.");
   db.run(
     `INSERT INTO sku_uoms (sku_id, uom_code, factor_to_base_milli, sellable, min_qty_milli, qty_increment_milli)
      VALUES (?, ?, ?, ?, ?, ?)
@@ -187,10 +187,10 @@ export function upsertSkuUom(
     [
       skuId,
       input.uomCode,
-      input.factorToBaseMilli,
+      factorToBaseMilli,
       input.sellable ? 1 : 0,
-      input.minQtyMilli,
-      input.qtyIncrementMilli,
+      minQtyMilli,
+      qtyIncrementMilli,
     ],
   );
   writeAudit(db, clock, {
@@ -212,11 +212,12 @@ export function setSkuAttribute(
   valueNumberMilli: number | null,
   actorUserId: string | null,
 ) {
+  const numberMilli = valueNumberMilli === null ? null : requireSafeInteger(valueNumberMilli, "invalid_integer", "Numeric attribute values must be integers in thousandths.");
   db.run(
     `INSERT INTO sku_attribute_values (sku_id, attribute_id, value_text, value_number_milli)
      VALUES (?, ?, ?, ?)
      ON CONFLICT(sku_id, attribute_id) DO UPDATE SET value_text = excluded.value_text, value_number_milli = excluded.value_number_milli`,
-    [skuId, attributeId, valueText, valueNumberMilli],
+    [skuId, attributeId, valueText, numberMilli],
   );
   writeAudit(db, clock, {
     actorUserId,

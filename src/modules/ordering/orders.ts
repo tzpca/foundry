@@ -2,6 +2,7 @@ import { isoNow, type Clock } from "../../clock.js";
 import type { SqliteDb } from "../../db/sqlite.js";
 import { AppError } from "../../errors.js";
 import { newId, newToken } from "../../ids.js";
+import { requireNonNegativeInteger } from "../../integers.js";
 import { lineTotalMinor } from "../../qty.js";
 import type { Role } from "../../platform/types.js";
 import { getCompany, getLocation, listCompanyPaymentTerms } from "../accounts/service.js";
@@ -233,9 +234,11 @@ export function getOrder(db: SqliteDb, id: string) {
     number: string;
     kind: string;
     company_id: string;
+    location_id: string;
     status: string;
     currency: string;
     po_number: string | null;
+    quoted_total_minor: number | null;
     lines: typeof lines;
     events: typeof events;
   };
@@ -336,26 +339,37 @@ export function quoteRfq(
   if (order.kind !== "rfq" || order.status !== "submitted") {
     throw new AppError(409, "invalid_transition", "Only submitted RFQs can be quoted.");
   }
-  let total = 0;
+  const prepared: { lineId: string; quotedUnitPriceMinor: number; qtyMilli: number }[] = [];
   for (const line of order.lines as { id: string; qty_milli: number }[]) {
     const quoted = input.lines.find((item) => item.lineId === line.id);
     if (!quoted) throw new AppError(400, "missing_quote_line", "Every RFQ line needs a quoted price.");
-    db.run("UPDATE order_lines SET quoted_unit_price_minor = ? WHERE id = ?", [quoted.quotedUnitPriceMinor, line.id]);
-    total += lineTotalMinor(quoted.quotedUnitPriceMinor, line.qty_milli);
+    const quotedUnitPriceMinor = requireNonNegativeInteger(
+      quoted.quotedUnitPriceMinor,
+      "invalid_price",
+      "Quoted price must be a non-negative integer in minor units.",
+    );
+    prepared.push({ lineId: line.id, quotedUnitPriceMinor, qtyMilli: line.qty_milli });
   }
-  db.run(
-    "UPDATE orders SET status = 'quoted', quoted_total_minor = ?, quote_valid_until = ?, quote_note = ?, updated_at = ?, version = version + 1 WHERE id = ?",
-    [total, input.quoteValidUntil ?? null, input.quoteNote ?? null, isoNow(clock), orderId],
-  );
-  writeStatus(db, clock, orderId, "submitted", "quoted", input.quoteNote ?? null, actorUserId);
-  writeAudit(db, clock, {
-    actorUserId,
-    action: "rfq.quote",
-    targetType: "order",
-    targetId: orderId,
-    summary: "Quoted RFQ",
+  return db.transaction(() => {
+    let total = 0;
+    for (const line of prepared) {
+      db.run("UPDATE order_lines SET quoted_unit_price_minor = ? WHERE id = ?", [line.quotedUnitPriceMinor, line.lineId]);
+      total += lineTotalMinor(line.quotedUnitPriceMinor, line.qtyMilli);
+    }
+    db.run(
+      "UPDATE orders SET status = 'quoted', quoted_total_minor = ?, quote_valid_until = ?, quote_note = ?, updated_at = ?, version = version + 1 WHERE id = ?",
+      [total, input.quoteValidUntil ?? null, input.quoteNote ?? null, isoNow(clock), orderId],
+    );
+    writeStatus(db, clock, orderId, "submitted", "quoted", input.quoteNote ?? null, actorUserId);
+    writeAudit(db, clock, {
+      actorUserId,
+      action: "rfq.quote",
+      targetType: "order",
+      targetId: orderId,
+      summary: "Quoted RFQ",
+    });
+    return getOrder(db, orderId);
   });
-  return getOrder(db, orderId);
 }
 
 export function respondToQuote(

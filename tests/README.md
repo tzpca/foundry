@@ -22,6 +22,7 @@ Actions CI for this repository.
 | `tests/unit/ac13-documents.test.ts` | unit | Document upload accepts allowed types, rejects bad or oversized files, stores random keys under the tenant directory, and serves files only to same-tenant sessions with nosniff. | `@Code` |
 | `tests/unit/ac14-seed.test.ts` | unit | Seed creates northline and harbor with fictional `@example.com` users, companies, catalog, and a shared SKU whose prices differ by tenant. | `@Code` |
 | `tests/unit/ac15-openapi.test.ts` | unit | Registered `/v1` routes match `openapi/openapi.yaml`, `/v1/openapi.json` serves OpenAPI 3.1, and API errors use the standard envelope. | `@Code` |
+| `tests/unit/review-cycle1.test.ts` | unit | Rejects fractional money and thousandths, leaves no partial RFQ quote writes, and returns 400 for quick-order row and 1 MiB limit breaches. | `@Code` |
 
 ## Manual-only or intentionally not automated
 

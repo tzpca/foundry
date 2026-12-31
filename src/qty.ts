@@ -1,5 +1,15 @@
 import { AppError } from "./errors.js";
 
+export function parseQtyInput(raw: unknown): number | null {
+  if (typeof raw === "number") {
+    if (!Number.isSafeInteger(raw) || raw <= 0) return null;
+    const milli = raw * 1000;
+    return Number.isSafeInteger(milli) ? milli : null;
+  }
+  if (typeof raw === "string") return parseQtyToMilli(raw);
+  return null;
+}
+
 export function parseQtyToMilli(raw: string): number | null {
   const trimmed = raw.trim();
   if (!/^\d+(\.\d{1,3})?$/.test(trimmed)) return null;
@@ -16,10 +26,6 @@ export function formatMilli(milli: number): string {
   const frac = abs % 1000;
   if (frac === 0) return `${sign}${whole}`;
   return `${sign}${whole}.${frac.toString().padStart(3, "0").replace(/0+$/, "")}`;
-}
-
-export function mulDivRound(a: number, b: number, divisor: number): number {
-  return Math.trunc((a * b) / divisor);
 }
 
 export function baseQtyMilli(qtyMilli: number, factorToBaseMilli: number): number {

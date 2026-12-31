@@ -2,6 +2,7 @@ import { isoNow, type Clock } from "../../clock.js";
 import type { SqliteDb } from "../../db/sqlite.js";
 import { AppError } from "../../errors.js";
 import { newId, newToken } from "../../ids.js";
+import { requirePositiveInteger } from "../../integers.js";
 import { lineTotalMinor } from "../../qty.js";
 import { getSku } from "../catalog/service.js";
 import { listSkuUoms, validateOrderUom } from "../catalog/uom.js";
@@ -38,14 +39,15 @@ export function addCartLine(
 ) {
   const sku = getSku(db, input.skuId);
   if (!sku || sku.status !== "active") throw new AppError(400, "discontinued", "SKU is not available.");
-  validateOrderUom(db, input.skuId, input.uomCode, input.qtyMilli);
+  const qtyMilli = requirePositiveInteger(input.qtyMilli, "invalid_quantity", "Quantity must be a positive integer in thousandths.");
+  validateOrderUom(db, input.skuId, input.uomCode, qtyMilli);
   const cart = getOrCreateCart(db, clock, userId);
   const existing = db.get<{ id: string; qty_milli: number }>(
     "SELECT id, qty_milli FROM cart_lines WHERE cart_id = ? AND sku_id = ? AND uom_code = ?",
     [cart.id, input.skuId, input.uomCode],
   );
   if (existing) {
-    const nextQty = existing.qty_milli + input.qtyMilli;
+    const nextQty = existing.qty_milli + qtyMilli;
     validateOrderUom(db, input.skuId, input.uomCode, nextQty);
     db.run("UPDATE cart_lines SET qty_milli = ? WHERE id = ?", [nextQty, existing.id]);
   } else {
@@ -54,7 +56,7 @@ export function addCartLine(
       cart.id,
       input.skuId,
       input.uomCode,
-      input.qtyMilli,
+      qtyMilli,
       isoNow(clock),
     ]);
   }
@@ -76,7 +78,7 @@ export function updateCartLine(
   );
   if (!line || line.cart_id !== cart.id) throw new AppError(404, "not_found", "Cart line not found.");
   const uomCode = input.uomCode ?? line.uom_code;
-  const qtyMilli = input.qtyMilli ?? line.qty_milli;
+  const qtyMilli = requirePositiveInteger(input.qtyMilli ?? line.qty_milli, "invalid_quantity", "Quantity must be a positive integer in thousandths.");
   validateOrderUom(db, line.sku_id, uomCode, qtyMilli);
   db.run("UPDATE cart_lines SET uom_code = ?, qty_milli = ? WHERE id = ?", [uomCode, qtyMilli, lineId]);
   db.run("UPDATE carts SET updated_at = ? WHERE id = ?", [isoNow(clock), cart.id]);
