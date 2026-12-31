@@ -1,6 +1,15 @@
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import crypto from "node:crypto";
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test as base, type Page } from "@playwright/test";
@@ -23,13 +32,37 @@ let serverProcess: ChildProcess | undefined;
 let dataDir: string | undefined;
 let startedByTests = false;
 const LOCK_DIR = join(tmpdir(), "foundry-e2e-lock");
+const RUNTIME_DIR = join(tmpdir(), "foundry-e2e-runtime");
+const PASSWORD_FILE = join(RUNTIME_DIR, "demo-password");
+
+function readSharedPassword(): string | undefined {
+  if (!existsSync(PASSWORD_FILE)) return undefined;
+  const value = readFileSync(PASSWORD_FILE, "utf8").trim();
+  return value || undefined;
+}
+
+function writeSharedPassword(password: string): void {
+  mkdirSync(RUNTIME_DIR, { recursive: true, mode: 0o700 });
+  chmodSync(RUNTIME_DIR, 0o700);
+  const tempFile = `${PASSWORD_FILE}.${process.pid}.tmp`;
+  writeFileSync(tempFile, password, { encoding: "utf8", mode: 0o600 });
+  chmodSync(tempFile, 0o600);
+  renameSync(tempFile, PASSWORD_FILE);
+  chmodSync(PASSWORD_FILE, 0o600);
+}
+
+function clearSharedPassword(): void {
+  rmSync(RUNTIME_DIR, { recursive: true, force: true });
+}
 
 export function demoPassword(): string {
   const fromEnv = process.env.FOUNDRY_DEMO_PASSWORD;
-  if (!fromEnv) {
-    throw new Error("FOUNDRY_DEMO_PASSWORD must be set in the environment");
+  if (fromEnv) return fromEnv;
+  const shared = readSharedPassword();
+  if (!shared) {
+    throw new Error("Shared E2E demo password is not available");
   }
-  return fromEnv;
+  return shared;
 }
 
 export function newUserPassword(): string {
@@ -85,10 +118,18 @@ function releaseSuiteLock(): void {
 }
 
 export async function ensureFoundryServer(): Promise<void> {
-  if (await loginPageReady()) return;
+  if (await loginPageReady()) {
+    demoPassword();
+    return;
+  }
 
   dataDir = mkdtempSync(join(tmpdir(), "foundry-e2e-"));
-  const password = demoPassword();
+  let password = process.env.FOUNDRY_DEMO_PASSWORD;
+  if (!password) {
+    clearSharedPassword();
+    password = crypto.randomBytes(18).toString("base64url");
+    writeSharedPassword(password);
+  }
   const env: NodeJS.ProcessEnv = {
     ...process.env,
     FOUNDRY_DATA_DIR: dataDir,
@@ -123,6 +164,7 @@ export async function stopFoundryServer(): Promise<void> {
     rmSync(dataDir, { recursive: true, force: true });
     dataDir = undefined;
   }
+  clearSharedPassword();
 }
 
 export const test = base.extend({
