@@ -1,10 +1,26 @@
 import { normalizePartNumber } from "../../crypto.js";
-import type { SqliteDb } from "../../db/sqlite.js";
+import type { SqliteDb, SqlValue } from "../../db/sqlite.js";
 import type { Role } from "../../platform/types.js";
 
 export type SearchViewer = {
   role: Role;
   companyId: string | null;
+};
+
+export type SearchFilters = {
+  q?: string;
+  category?: string;
+  equals: Record<string, string[]>;
+  ranges: Record<string, { min?: number; max?: number }>;
+};
+
+export type SearchInput = SearchFilters & {
+  limit: number;
+  offset: number;
+};
+
+export type SearchOptions = {
+  omitMatchedIds?: boolean;
 };
 
 type SkuRow = {
@@ -20,133 +36,299 @@ type SkuRow = {
   status: string;
 };
 
-function matchesQuery(db: SqliteDb, sku: SkuRow, q: string, viewer: SearchViewer): { rank: number } | null {
-  if (!q) return { rank: 50 };
-  const needle = q.trim().toLowerCase();
-  const normalized = normalizePartNumber(q);
-  if (normalizePartNumber(sku.sku) === normalized) return { rank: 1 };
-  const refs = db.all<{ kind: string; company_id: string | null; part_number_normalized: string }>(
-    "SELECT kind, company_id, part_number_normalized FROM part_cross_references WHERE sku_id = ?",
-    [sku.id],
-  );
-  for (const ref of refs) {
-    if (ref.kind === "customer" && viewer.role === "buyer" && ref.company_id !== viewer.companyId) continue;
-    if (ref.part_number_normalized === normalized) return { rank: 1 };
-  }
-  if (normalizePartNumber(sku.manufacturer_part_number) === normalized) return { rank: 1 };
-  if (normalizePartNumber(sku.sku).startsWith(normalized) && normalized.length > 0) return { rank: 2 };
-  for (const ref of refs) {
-    if (ref.kind === "customer" && viewer.role === "buyer" && ref.company_id !== viewer.companyId) continue;
-    if (ref.part_number_normalized.startsWith(normalized) && normalized.length > 0) return { rank: 2 };
-  }
-  const hay = `${sku.sku} ${sku.name} ${sku.description} ${sku.manufacturer_name} ${sku.manufacturer_part_number}`.toLowerCase();
-  if (hay.includes(needle)) return { rank: 3 };
-  for (const ref of refs) {
-    if (ref.kind === "customer" && viewer.role === "buyer" && ref.company_id !== viewer.companyId) continue;
-    if (ref.part_number_normalized.toLowerCase().includes(normalized.toLowerCase())) return { rank: 3 };
-  }
-  return null;
+type AttrDef = {
+  id: string;
+  code: string;
+  data_type: string;
+};
+
+type FacetRow = {
+  code: string;
+  label: string;
+  data_type: string;
+  unit: string | null;
+  value: string | null;
+  count: number | null;
+};
+
+type MatchedQuery = {
+  sql: string;
+  params: SqlValue[];
+};
+
+const DISPLAY_VALUE_SQL = `CASE
+  WHEN d.data_type = 'number' AND v.value_number_milli IS NOT NULL
+    THEN foundry_number_display(v.value_number_milli)
+  ELSE COALESCE(v.value_text, '')
+END`;
+
+function hideDiscontinued(viewer: SearchViewer): boolean {
+  return viewer.role === "buyer";
 }
 
-function matchesAttributes(
-  db: SqliteDb,
-  skuId: string,
-  equals: Record<string, string[]>,
-  ranges: Record<string, { min?: number; max?: number }>,
-): boolean {
-  for (const [code, values] of Object.entries(equals)) {
+function requestedCodes(input: SearchFilters): string[] {
+  const codes = new Set<string>();
+  for (const [code, values] of Object.entries(input.equals)) {
+    if (values.length > 0) codes.add(code);
+  }
+  for (const code of Object.keys(input.ranges)) codes.add(code);
+  return [...codes];
+}
+
+function loadAttributeDefs(db: SqliteDb, codes: string[]): Map<string, AttrDef> {
+  const defs = new Map<string, AttrDef>();
+  if (codes.length === 0) return defs;
+  const rows = db.all<AttrDef>(
+    `SELECT id, code, data_type FROM attribute_definitions WHERE code IN (SELECT value FROM json_each(?))`,
+    [JSON.stringify(codes)],
+  );
+  for (const row of rows) defs.set(String(row.code), row);
+  return defs;
+}
+
+function visibleXrefSql(): string {
+  return `(? = 0 OR x.kind != 'customer' OR x.company_id IS ?)`;
+}
+
+function rankClause(viewer: SearchViewer, q: string): { sql: string; params: SqlValue[] } {
+  if (!q) return { sql: "50", params: [] };
+  const needle = q.trim().toLowerCase();
+  const normalized = normalizePartNumber(q);
+  const isBuyer = viewer.role === "buyer" ? 1 : 0;
+  const companyId = viewer.companyId;
+  const xrefVisible = visibleXrefSql();
+  const sql = `CASE
+    WHEN foundry_normalize_part_number(s.sku) = ?
+      OR foundry_normalize_part_number(s.manufacturer_part_number) = ?
+      OR EXISTS (
+        SELECT 1 FROM part_cross_references x
+        WHERE x.sku_id = s.id
+          AND ${xrefVisible}
+          AND x.part_number_normalized = ?
+      )
+      THEN 1
+    WHEN ? != '' AND (
+      foundry_starts_with(foundry_normalize_part_number(s.sku), ?)
+      OR EXISTS (
+        SELECT 1 FROM part_cross_references x
+        WHERE x.sku_id = s.id
+          AND ${xrefVisible}
+          AND foundry_starts_with(x.part_number_normalized, ?)
+      )
+    )
+      THEN 2
+    WHEN foundry_includes(
+      foundry_lower(s.sku || ' ' || s.name || ' ' || s.description || ' ' || s.manufacturer_name || ' ' || s.manufacturer_part_number),
+      ?
+    )
+      OR EXISTS (
+        SELECT 1 FROM part_cross_references x
+        WHERE x.sku_id = s.id
+          AND ${xrefVisible}
+          AND foundry_includes(foundry_lower(x.part_number_normalized), foundry_lower(?))
+      )
+      THEN 3
+    ELSE NULL
+  END`;
+  return {
+    sql,
+    params: [
+      normalized,
+      normalized,
+      isBuyer,
+      companyId,
+      normalized,
+      normalized,
+      normalized,
+      isBuyer,
+      companyId,
+      normalized,
+      needle,
+      isBuyer,
+      companyId,
+      normalized,
+    ],
+  };
+}
+
+function attributeSql(
+  input: SearchFilters,
+  defs: Map<string, AttrDef>,
+): { sql: string; params: SqlValue[] } {
+  const clauses: string[] = [];
+  const params: SqlValue[] = [];
+  for (const [code, values] of Object.entries(input.equals)) {
     if (values.length === 0) continue;
-    const def = db.get<{ id: string; data_type: string }>("SELECT id, data_type FROM attribute_definitions WHERE code = ?", [
-      code,
-    ]);
-    if (!def) return false;
-    const row = db.get<{ value_text: string | null; value_number_milli: number | null }>(
-      "SELECT value_text, value_number_milli FROM sku_attribute_values WHERE sku_id = ? AND attribute_id = ?",
-      [skuId, def.id],
-    );
-    if (!row) return false;
-    const actual =
-      def.data_type === "number" && row.value_number_milli !== null
-        ? String(row.value_number_milli / 1000)
-        : (row.value_text ?? "");
-    const ok = values.some((value) => actual.toLowerCase() === value.toLowerCase() || row.value_text === value);
-    if (!ok) return false;
+    const def = defs.get(code);
+    if (!def) {
+      clauses.push("0");
+      continue;
+    }
+    clauses.push(`EXISTS (
+      SELECT 1
+      FROM sku_attribute_values v
+      JOIN attribute_definitions d ON d.id = v.attribute_id
+      WHERE v.sku_id = s.id
+        AND d.id = ?
+        AND EXISTS (
+          SELECT 1 FROM json_each(?) AS f
+          WHERE foundry_lower(${DISPLAY_VALUE_SQL}) = foundry_lower(f.value)
+             OR v.value_text = f.value
+        )
+    )`);
+    params.push(def.id, JSON.stringify(values));
   }
-  for (const [code, range] of Object.entries(ranges)) {
-    const def = db.get<{ id: string }>("SELECT id FROM attribute_definitions WHERE code = ?", [code]);
-    if (!def) return false;
-    const row = db.get<{ value_number_milli: number | null }>(
-      "SELECT value_number_milli FROM sku_attribute_values WHERE sku_id = ? AND attribute_id = ?",
-      [skuId, def.id],
-    );
-    if (!row || row.value_number_milli === null) return false;
-    if (range.min !== undefined && row.value_number_milli < range.min) return false;
-    if (range.max !== undefined && row.value_number_milli > range.max) return false;
+  for (const [code, range] of Object.entries(input.ranges)) {
+    const def = defs.get(code);
+    if (!def) {
+      clauses.push("0");
+      continue;
+    }
+    const min = range.min === undefined ? null : range.min;
+    const max = range.max === undefined ? null : range.max;
+    clauses.push(`EXISTS (
+      SELECT 1
+      FROM sku_attribute_values v
+      WHERE v.sku_id = s.id
+        AND v.attribute_id = ?
+        AND v.value_number_milli IS NOT NULL
+        AND (? IS NULL OR v.value_number_milli >= ?)
+        AND (? IS NULL OR v.value_number_milli <= ?)
+    )`);
+    params.push(def.id, min, min, max, max);
   }
-  return true;
+  return { sql: clauses.length > 0 ? ` AND ${clauses.join(" AND ")}` : "", params };
+}
+
+function matchedQuery(db: SqliteDb, viewer: SearchViewer, input: SearchFilters): MatchedQuery {
+  const defs = loadAttributeDefs(db, requestedCodes(input));
+  const rank = rankClause(viewer, input.q ?? "");
+  const attributes = attributeSql(input, defs);
+  const params: SqlValue[] = [...rank.params];
+  const where: string[] = [];
+  if (hideDiscontinued(viewer)) where.push("s.status = 'active'");
+  const category = input.category;
+  if (typeof category === "string" && category !== "") {
+    where.push("s.category_id = ?");
+    params.push(category);
+  }
+  const whereSql = where.length > 0 ? where.join(" AND ") : "1";
+  params.push(...attributes.params);
+  const sql = `SELECT s.id AS id, s.sku AS sku, s.rowid AS sku_rowid, ${rank.sql} AS rank
+    FROM skus s
+    WHERE ${whereSql}${attributes.sql}`;
+  return {
+    sql: `SELECT id, sku, sku_rowid, rank FROM (${sql}) matched_rows WHERE rank IS NOT NULL`,
+    params,
+  };
+}
+
+function orderedIdsSql(matched: MatchedQuery): MatchedQuery {
+  return {
+    sql: `SELECT foundry_catalog_ordered_ids(id, sku, rank, sku_rowid) AS ids FROM (${matched.sql})`,
+    params: matched.params,
+  };
+}
+
+function canBindPage(limit: number, offset: number): boolean {
+  return Number.isSafeInteger(limit) && Number.isSafeInteger(offset) && limit >= 0 && offset >= 0;
 }
 
 export function searchSkus(
   db: SqliteDb,
   viewer: SearchViewer,
-  input: {
-    q?: string;
-    category?: string;
-    equals: Record<string, string[]>;
-    ranges: Record<string, { min?: number; max?: number }>;
-    limit: number;
-    offset: number;
-  },
+  input: SearchInput,
+  options: SearchOptions = {},
 ) {
-  const hideDiscontinued = viewer.role === "buyer";
-  const rows = db.all<SkuRow>(
-    hideDiscontinued
-      ? "SELECT * FROM skus WHERE status = 'active'"
-      : "SELECT * FROM skus",
-  );
-  const matched: { sku: SkuRow; rank: number }[] = [];
-  for (const sku of rows) {
-    if (input.category && sku.category_id !== input.category) continue;
-    const rank = matchesQuery(db, sku, input.q ?? "", viewer);
-    if (!rank) continue;
-    if (!matchesAttributes(db, sku.id, input.equals, input.ranges)) continue;
-    matched.push({ sku, rank: rank.rank });
+  const matched = matchedQuery(db, viewer, input);
+  const totalRow = db.get<{ total: number }>(`SELECT COUNT(*) AS total FROM (${matched.sql})`, matched.params);
+  const total = Number(totalRow?.total ?? 0);
+  const omitMatchedIds = options.omitMatchedIds === true;
+  let matchedIds: string[] = [];
+  if (!omitMatchedIds) {
+    const ordered = orderedIdsSql(matched);
+    const row = db.get<{ ids: string }>(ordered.sql, ordered.params);
+    matchedIds = JSON.parse(String(row?.ids ?? "[]")) as string[];
   }
-  matched.sort((a, b) => a.rank - b.rank || a.sku.sku.localeCompare(b.sku.sku));
-  const total = matched.length;
-  const items = matched.slice(input.offset, input.offset + input.limit).map((row) => row.sku);
-  return { items, total, matchedIds: matched.map((row) => row.sku.id) };
+  if (!canBindPage(input.limit, input.offset) || input.offset >= total) {
+    return { items: [] as SkuRow[], total, matchedIds: omitMatchedIds ? [] : matchedIds };
+  }
+  const ordered = orderedIdsSql(matched);
+  const items = db.all<SkuRow>(
+    `SELECT s.*
+     FROM (${ordered.sql}) AS ordered_ids
+     JOIN json_each(ordered_ids.ids) AS j
+     JOIN skus s ON s.id = j.value
+     ORDER BY CAST(j.key AS INTEGER)
+     LIMIT ? OFFSET ?`,
+    [...ordered.params, input.limit, input.offset],
+  );
+  return { items, total, matchedIds: omitMatchedIds ? [] : matchedIds };
 }
 
-export function catalogFacets(db: SqliteDb, skuIds: string[]) {
-  const defs = db.all<{
-    id: string;
+export function searchCatalogFacets(db: SqliteDb, viewer: SearchViewer, input: SearchFilters) {
+  const matched = matchedQuery(db, viewer, input);
+  const ordered = orderedIdsSql(matched);
+  const rows = db.all<FacetRow>(
+    `WITH ordered AS (
+       SELECT CAST(j.key AS INTEGER) AS position, j.value AS sku_id
+       FROM (${ordered.sql}) AS ordered_ids
+       JOIN json_each(ordered_ids.ids) AS j
+     ),
+     valued AS (
+       SELECT
+         d.id AS attribute_id,
+         ${DISPLAY_VALUE_SQL} AS display_value,
+         o.position AS position
+       FROM ordered o
+       JOIN sku_attribute_values v ON v.sku_id = o.sku_id
+       JOIN attribute_definitions d ON d.id = v.attribute_id
+       WHERE d.filterable = 1
+     ),
+     grouped AS (
+       SELECT attribute_id, display_value, COUNT(*) AS cnt, MIN(position) AS first_pos
+       FROM valued
+       WHERE display_value != ''
+       GROUP BY attribute_id, display_value
+     )
+     SELECT
+       d.code AS code,
+       d.label AS label,
+       d.data_type AS data_type,
+       d.unit AS unit,
+       g.display_value AS value,
+       g.cnt AS count
+     FROM attribute_definitions d
+     LEFT JOIN grouped g ON g.attribute_id = d.id
+     WHERE d.filterable = 1
+     ORDER BY d.sort_order ASC, g.first_pos ASC`,
+    ordered.params,
+  );
+  const facets: {
     code: string;
     label: string;
-    data_type: string;
+    dataType: string;
     unit: string | null;
-  }>("SELECT id, code, label, data_type, unit FROM attribute_definitions WHERE filterable = 1 ORDER BY sort_order");
-  return defs.map((def) => {
-    const counts = new Map<string, number>();
-    for (const skuId of skuIds) {
-      const row = db.get<{ value_text: string | null; value_number_milli: number | null }>(
-        "SELECT value_text, value_number_milli FROM sku_attribute_values WHERE sku_id = ? AND attribute_id = ?",
-        [skuId, def.id],
-      );
-      if (!row) continue;
-      const value =
-        def.data_type === "number" && row.value_number_milli !== null
-          ? String(row.value_number_milli / 1000)
-          : (row.value_text ?? "");
-      if (!value) continue;
-      counts.set(value, (counts.get(value) ?? 0) + 1);
+    values: { value: string; count: number }[];
+  }[] = [];
+  const indexByCode = new Map<string, number>();
+  for (const row of rows) {
+    const code = String(row.code);
+    let index = indexByCode.get(code);
+    if (index === undefined) {
+      index = facets.length;
+      indexByCode.set(code, index);
+      facets.push({
+        code,
+        label: String(row.label),
+        dataType: String(row.data_type),
+        unit: row.unit == null ? null : String(row.unit),
+        values: [],
+      });
     }
-    return {
-      code: def.code,
-      label: def.label,
-      dataType: def.data_type,
-      unit: def.unit,
-      values: [...counts.entries()].map(([value, count]) => ({ value, count })),
-    };
-  });
+    if (row.value != null && row.value !== "") {
+      facets[index]!.values.push({ value: String(row.value), count: Number(row.count ?? 0) });
+    }
+  }
+  return facets;
 }

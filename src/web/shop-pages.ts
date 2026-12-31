@@ -7,7 +7,7 @@ import { formatMoney, priceSourceLabel } from "../money.js";
 import { getLocation, listCompanies, listCompanyPaymentTerms, listLocations } from "../modules/accounts/service.js";
 import { login, logout } from "../modules/auth/service.js";
 import { loadDocument } from "../modules/catalog/documents.js";
-import { catalogFacets, searchSkus } from "../modules/catalog/search.js";
+import { searchCatalogFacets, searchSkus } from "../modules/catalog/search.js";
 import { skuDetail } from "../modules/catalog/service.js";
 import { addCartLine, isValidCartLocation, setCartLocation, updateCartLine, viewCart } from "../modules/ordering/cart.js";
 import { submitCheckout } from "../modules/ordering/orders.js";
@@ -82,15 +82,19 @@ export function registerShopPages(app: FastifyInstance, rt: PageRuntime) {
     if (!auth) return;
     const query = request.query as Record<string, unknown>;
     const filters = collectAttrFilters(query);
-    const result = searchSkus(auth.ctx.db, viewerOf(auth.user), {
+    const searchInput = {
       q: asString(query.q),
       category: asString(query.category),
       equals: filters.equals,
       ranges: filters.ranges,
-      limit: 25,
-      offset: 0,
-    });
-    const facets = catalogFacets(auth.ctx.db, result.matchedIds);
+    };
+    const result = searchSkus(
+      auth.ctx.db,
+      viewerOf(auth.user),
+      { ...searchInput, limit: 25, offset: 0 },
+      { omitMatchedIds: true },
+    );
+    const facets = searchCatalogFacets(auth.ctx.db, viewerOf(auth.user), searchInput);
     const companies = auth.user.role === "buyer" ? [] : listCompanies(auth.ctx.db, 100, 0).items;
     const companyId = auth.user.role === "buyer" ? auth.user.company_id : asString(query.companyId) ?? (companies[0] ? String(companies[0].id) : null);
     const qty = parseQtyToMilli(asString(query.qty) ?? "1") ?? 1000;

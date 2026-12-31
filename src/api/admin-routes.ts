@@ -123,13 +123,18 @@ export function registerAdminApi(app: FastifyInstance, rt: ApiRuntime) {
     const auth = rt.requireApiAuth(request, slug, rt.staffAdmin)!;
     const query = request.query as Record<string, unknown>;
     const { limit, offset } = parseLimitOffset(query);
-    const result = searchSkus(auth.ctx.db, { role: auth.user.role, companyId: null }, {
-      q: asString(query.q),
-      equals: {},
-      ranges: {},
-      limit,
-      offset,
-    });
+    const result = searchSkus(
+      auth.ctx.db,
+      { role: auth.user.role, companyId: null },
+      {
+        q: asString(query.q),
+        equals: {},
+        ranges: {},
+        limit,
+        offset,
+      },
+      { omitMatchedIds: true },
+    );
     return { items: result.items, total: result.total, limit, offset };
   });
   app.post("/v1/t/:slug/admin/skus", async (request) => {
