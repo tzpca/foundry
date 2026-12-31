@@ -39,7 +39,7 @@ export function registerFrontApi(app: FastifyInstance, rt: ApiRuntime) {
     const ctx = rt.resolveTenant(slug);
     if (!ctx) return rt.notFoundTenant(request, reply);
     const body = (request.body ?? {}) as { email?: string; password?: string };
-    const result = await login(ctx.db, rt.clock, rt.throttle, slug, body.email ?? "", body.password ?? "");
+    const result = await login(ctx.db, rt.clock, rt.throttle, slug, body.email ?? "", body.password ?? "", request.ip);
     reply.setCookie(sessionCookieName(slug), result.token, cookieOptions(rt.config.secureCookies));
     return { user: result.user, csrfToken: result.csrfToken };
   });

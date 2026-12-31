@@ -40,7 +40,7 @@ export function registerShopPages(app: FastifyInstance, rt: PageRuntime) {
     if (!ctx) return rt.notFoundTenant(request, reply);
     const body = (request.body ?? {}) as { email?: string; password?: string };
     try {
-      const result = await login(ctx.db, rt.clock, rt.throttle, slug, body.email ?? "", body.password ?? "");
+      const result = await login(ctx.db, rt.clock, rt.throttle, slug, body.email ?? "", body.password ?? "", request.ip);
       reply.setCookie(sessionCookieName(slug), result.token, cookieOptions(rt.config.secureCookies));
       return reply.redirect(`/t/${slug}/catalog`);
     } catch (error) {

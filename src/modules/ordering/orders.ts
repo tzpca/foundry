@@ -12,6 +12,80 @@ import { resolvePrice } from "../pricing/service.js";
 import { writeAudit } from "../audit/service.js";
 import { getOrCreateCart, viewCart } from "./cart.js";
 
+const QUOTE_DATE_RE = /^(\d{4})-(\d{2})-(\d{2})$/;
+const QUOTE_TIMESTAMP_RE =
+  /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.(\d{1,3}))?(Z|[+-]\d{2}:\d{2})$/;
+const INVALID_QUOTE_VALIDITY_MESSAGE =
+  "Quote validity must be a YYYY-MM-DD date or an ISO 8601 timestamp with a time zone.";
+const INVALID_STORED_QUOTE_VALIDITY_MESSAGE =
+  "This quote has an invalid validity date and cannot be accepted.";
+const EXPIRED_QUOTE_MESSAGE = "This quote has expired and can no longer be accepted.";
+
+type ParsedQuoteValidity =
+  | { kind: "date"; date: string }
+  | { kind: "instant"; instantMs: number };
+
+function isValidCalendarDate(year: number, month: number, day: number): boolean {
+  if (month < 1 || month > 12 || day < 1) return false;
+  const lastDay = new Date(Date.UTC(year, month, 0)).getUTCDate();
+  return day <= lastDay;
+}
+
+function parseQuoteValidUntil(value: string): ParsedQuoteValidity | null {
+  const dateMatch = QUOTE_DATE_RE.exec(value);
+  if (dateMatch) {
+    const year = Number(dateMatch[1]);
+    const month = Number(dateMatch[2]);
+    const day = Number(dateMatch[3]);
+    if (!isValidCalendarDate(year, month, day)) return null;
+    return { kind: "date", date: value };
+  }
+  const timestampMatch = QUOTE_TIMESTAMP_RE.exec(value);
+  if (!timestampMatch) return null;
+  const year = Number(timestampMatch[1]);
+  const month = Number(timestampMatch[2]);
+  const day = Number(timestampMatch[3]);
+  const hour = Number(timestampMatch[4]);
+  const minute = Number(timestampMatch[5]);
+  const second = Number(timestampMatch[6]);
+  if (!isValidCalendarDate(year, month, day)) return null;
+  if (hour > 23 || minute > 59 || second > 59) return null;
+  const fraction = timestampMatch[7] ?? "";
+  const millis = fraction.length === 0 ? 0 : Number(fraction.padEnd(3, "0"));
+  const zone = timestampMatch[8]!;
+  let offsetMinutes = 0;
+  if (zone !== "Z") {
+    const sign = zone.startsWith("-") ? -1 : 1;
+    const offsetHour = Number(zone.slice(1, 3));
+    const offsetMinute = Number(zone.slice(4, 6));
+    if (offsetHour > 23 || offsetMinute > 59) return null;
+    offsetMinutes = sign * (offsetHour * 60 + offsetMinute);
+  }
+  const instantMs = Date.UTC(year, month - 1, day, hour, minute, second, millis) - offsetMinutes * 60_000;
+  return { kind: "instant", instantMs };
+}
+
+function normalizeQuoteValidUntil(value: unknown): string | null {
+  if (value === undefined || value === null) return null;
+  if (typeof value !== "string" || parseQuoteValidUntil(value) === null) {
+    throw new AppError(400, "invalid_quote_valid_until", INVALID_QUOTE_VALIDITY_MESSAGE);
+  }
+  return value;
+}
+
+function assertQuoteAcceptable(stored: string, clock: Clock): void {
+  const parsed = parseQuoteValidUntil(stored);
+  if (!parsed) {
+    throw new AppError(400, "invalid_quote_valid_until", INVALID_STORED_QUOTE_VALIDITY_MESSAGE);
+  }
+  const expired = parsed.kind === "date"
+    ? clock.today() > parsed.date
+    : clock.now().getTime() > parsed.instantMs;
+  if (expired) {
+    throw new AppError(400, "quote_expired", EXPIRED_QUOTE_MESSAGE);
+  }
+}
+
 const ORDER_TRANSITIONS: Record<string, string[]> = {
   submitted: ["acknowledged", "cancelled"],
   acknowledged: ["cancelled"],
@@ -329,7 +403,7 @@ export function quoteRfq(
   orderId: string,
   input: {
     lines: { lineId: string; quotedUnitPriceMinor: number }[];
-    quoteValidUntil?: string | null;
+    quoteValidUntil?: unknown;
     quoteNote?: string | null;
   },
   actorUserId: string,
@@ -339,6 +413,7 @@ export function quoteRfq(
   if (order.kind !== "rfq" || order.status !== "submitted") {
     throw new AppError(409, "invalid_transition", "Only submitted RFQs can be quoted.");
   }
+  const quoteValidUntil = normalizeQuoteValidUntil(input.quoteValidUntil);
   const prepared: { lineId: string; quotedUnitPriceMinor: number; qtyMilli: number }[] = [];
   for (const line of order.lines as { id: string; qty_milli: number }[]) {
     const quoted = input.lines.find((item) => item.lineId === line.id);
@@ -358,7 +433,7 @@ export function quoteRfq(
     }
     db.run(
       "UPDATE orders SET status = 'quoted', quoted_total_minor = ?, quote_valid_until = ?, quote_note = ?, updated_at = ?, version = version + 1 WHERE id = ?",
-      [total, input.quoteValidUntil ?? null, input.quoteNote ?? null, isoNow(clock), orderId],
+      [total, quoteValidUntil, input.quoteNote ?? null, isoNow(clock), orderId],
     );
     writeStatus(db, clock, orderId, "submitted", "quoted", input.quoteNote ?? null, actorUserId);
     writeAudit(db, clock, {
@@ -379,16 +454,21 @@ export function respondToQuote(
   decision: "accept" | "decline",
   user: { id: string; company_id: string | null; role: Role },
 ) {
-  const order = assertOrderVisible(db, orderId, { role: user.role, companyId: user.company_id });
-  if (order.kind !== "rfq" || order.status !== "quoted") {
-    throw new AppError(409, "invalid_transition", "Only quoted RFQs can be accepted or declined.");
-  }
-  const toStatus = decision === "accept" ? "accepted" : "declined";
-  db.run("UPDATE orders SET status = ?, updated_at = ?, version = version + 1 WHERE id = ?", [
-    toStatus,
-    isoNow(clock),
-    orderId,
-  ]);
-  writeStatus(db, clock, orderId, "quoted", toStatus, null, user.id);
-  return getOrder(db, orderId);
+  return db.transaction(() => {
+    const order = assertOrderVisible(db, orderId, { role: user.role, companyId: user.company_id });
+    if (order.kind !== "rfq" || order.status !== "quoted") {
+      throw new AppError(409, "invalid_transition", "Only quoted RFQs can be accepted or declined.");
+    }
+    if (decision === "accept" && order.quote_valid_until != null) {
+      assertQuoteAcceptable(String(order.quote_valid_until), clock);
+    }
+    const toStatus = decision === "accept" ? "accepted" : "declined";
+    db.run("UPDATE orders SET status = ?, updated_at = ?, version = version + 1 WHERE id = ?", [
+      toStatus,
+      isoNow(clock),
+      orderId,
+    ]);
+    writeStatus(db, clock, orderId, "quoted", toStatus, null, user.id);
+    return getOrder(db, orderId);
+  });
 }

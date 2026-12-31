@@ -1,12 +1,12 @@
 import { isoNow, type Clock } from "../../clock.js";
-import { hashPassword, normalizeEmail, sha256Hex, verifyPassword } from "../../crypto.js";
+import { hashPassword, normalizeEmail, sha256Hex, verifyDummyPassword, verifyPassword } from "../../crypto.js";
 import type { SqliteDb } from "../../db/sqlite.js";
 import { AppError, GENERIC_AUTH_FAILURE } from "../../errors.js";
 import { newId, newToken } from "../../ids.js";
 import type { Role, SessionRecord, UserRecord } from "../../platform/types.js";
 import { writeAudit } from "../audit/service.js";
 import { assertPasswordPolicy } from "./passwords.js";
-import type { LoginThrottle } from "./throttle.js";
+import { normalizeClientIp, type LoginThrottle } from "./throttle.js";
 
 const SESSION_MS = 12 * 60 * 60 * 1000;
 
@@ -97,32 +97,53 @@ export async function login(
   tenantSlug: string,
   emailRaw: string,
   password: string,
+  clientIp: string,
 ): Promise<{ token: string; csrfToken: string; user: PublicUser }> {
   const email = normalizeEmail(emailRaw);
-  const now = clock.now();
-  if (throttle.tooMany(tenantSlug, email, now.getTime())) {
+  const ip = normalizeClientIp(clientIp);
+  if (throttle.tooMany(tenantSlug, email, ip, clock.now().getTime())) {
     throw new AppError(429, "too_many_attempts", "Too many sign-in attempts. Try again later.");
   }
-  const user = getUserByEmail(db, email);
-  const fail = () => {
-    throttle.recordFailure(tenantSlug, email, now.getTime());
+  throttle.reserve(tenantSlug, email, ip);
+  try {
+    const fail = (): never => {
+      throttle.recordFailure(tenantSlug, email, ip, clock.now().getTime());
+      throw new AppError(401, "invalid_credentials", GENERIC_AUTH_FAILURE);
+    };
+    const user = getUserByEmail(db, email);
+    if (!user) {
+      await verifyDummyPassword(password);
+      fail();
+    } else {
+      const ok = await verifyPassword(password, user.password_hash, user.password_salt);
+      if (!ok) fail();
+      const fresh = getUserById(db, user.id);
+      if (
+        !fresh
+        || fresh.password_hash !== user.password_hash
+        || fresh.password_salt !== user.password_salt
+        || fresh.status !== "active"
+        || (fresh.role === "buyer" && !companyActive(db, fresh.company_id))
+      ) {
+        fail();
+      } else {
+        throttle.clearAccount(tenantSlug, email, ip);
+        const now = clock.now();
+        const token = newToken();
+        const csrfToken = newToken();
+        const created = isoNow(clock);
+        const expires = new Date(now.getTime() + SESSION_MS).toISOString();
+        db.run(
+          "INSERT INTO sessions (token_hash, user_id, csrf_token, created_at, expires_at) VALUES (?, ?, ?, ?, ?)",
+          [sha256Hex(token), fresh.id, csrfToken, created, expires],
+        );
+        return { token, csrfToken, user: toPublic(fresh) };
+      }
+    }
     throw new AppError(401, "invalid_credentials", GENERIC_AUTH_FAILURE);
-  };
-  if (!user) fail();
-  const ok = await verifyPassword(password, user!.password_hash, user!.password_salt);
-  if (!ok) fail();
-  if (user!.status !== "active") fail();
-  if (user!.role === "buyer" && !companyActive(db, user!.company_id)) fail();
-  throttle.clear(tenantSlug, email);
-  const token = newToken();
-  const csrfToken = newToken();
-  const created = isoNow(clock);
-  const expires = new Date(now.getTime() + SESSION_MS).toISOString();
-  db.run(
-    "INSERT INTO sessions (token_hash, user_id, csrf_token, created_at, expires_at) VALUES (?, ?, ?, ?, ?)",
-    [sha256Hex(token), user!.id, csrfToken, created, expires],
-  );
-  return { token, csrfToken, user: toPublic(user!) };
+  } finally {
+    throttle.release(tenantSlug, email, ip);
+  }
 }
 
 export function loadSession(db: SqliteDb, clock: Clock, token: string | undefined): { session: SessionRecord; user: UserRecord } | null {
