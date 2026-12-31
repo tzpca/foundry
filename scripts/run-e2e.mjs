@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import { existsSync, readdirSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { join } from "node:path";
@@ -12,5 +13,13 @@ if (specs.length === 0) {
   process.exit(0);
 }
 
-const result = spawnSync("npx", ["playwright", "test"], { stdio: "inherit", shell: false });
+if (!process.env.FOUNDRY_DEMO_PASSWORD) {
+  process.env.FOUNDRY_DEMO_PASSWORD = randomBytes(18).toString("base64url");
+}
+
+const result = spawnSync("npx", ["playwright", "test"], {
+  stdio: "inherit",
+  shell: false,
+  env: process.env,
+});
 process.exit(result.status ?? 1);
