@@ -328,7 +328,7 @@ export function registerShopPages(app: FastifyInstance, rt: PageRuntime) {
       <td>${escapeHtml(line.sku)}</td>
       <td>${escapeHtml(line.name)}${line.discontinued ? " (discontinued)" : ""}</td>
       <td>
-        <form method="post" action="/t/${escapeHtml(slug)}/cart/lines/${escapeHtml(line.id)}">
+        <form class="cart-line-form" method="post" action="/t/${escapeHtml(slug)}/cart/lines/${escapeHtml(line.id)}">
           <input type="hidden" name="_csrf" value="${escapeHtml(auth.csrf)}">
           <label>UOM <select name="uomCode">${line.sellableUoms.map((uom) => `<option ${uom.uom_code === line.uomCode ? "selected" : ""}>${escapeHtml(uom.uom_code)}</option>`).join("")}</select></label>
           <label>Quantity <input name="qty" value="${escapeHtml(formatMilli(line.qtyMilli))}"></label>
